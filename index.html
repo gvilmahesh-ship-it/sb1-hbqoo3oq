@@ -1,0 +1,312 @@
+import React, { useMemo, useState } from "react";
+
+// Heart of Eternity — a tiny, single-file RPG built for the browser.
+// Theme: Recover the stolen crystal that balanced nature and life.
+// Playtime: ~5–10 minutes. No assets needed.
+
+// ---------------------- Utility helpers ----------------------
+function rand(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function clamp(n, lo, hi) {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+const ENEMIES = {
+  forest: { name: "Wild Shade", hp: 18, atk: [3, 6], reward: { shard: true, text: "You salvage a Verdant Shard." } },
+  ruins: { name: "Hollow Sentinel", hp: 24, atk: [4, 7], reward: { shard: true, text: "You pry a Rusted Shard from the core." } },
+  dungeon: { name: "Crystal Warden", hp: 30, atk: [5, 8], reward: { shard: true, text: "You secure a Luminous Shard." } },
+  final: { name: "The Umbral Sovereign", hp: 42, atk: [6, 10], reward: { shard: false, text: "The Sovereign disintegrates into stardust." } },
+};
+
+const AREAS = [
+  { id: "forest", title: "Enchanted Forest", desc: "Whispering trees, bioluminescent spores, and prowling shades.", color: "from-green-200 via-emerald-200 to-green-100" },
+  { id: "ruins", title: "Sunken Ruins", desc: "Cracked mosaics and clockwork guardians in knee‑deep water.", color: "from-slate-200 via-zinc-200 to-slate-100" },
+  { id: "dungeon", title: "Crystal Dungeon", desc: "Prismatic caverns that hum with unstable power.", color: "from-indigo-200 via-purple-200 to-indigo-100" },
+];
+
+const START_PLAYER = { name: "Fate‑Chosen", hp: 30, maxHp: 30, atk: [4, 7], potions: 2, morale: 0, shards: [] };
+
+// ---------------------- Main Component ----------------------
+export default function Game() {
+  const [player, setPlayer] = useState(START_PLAYER);
+  const [log, setLog] = useState(["A dark force has stolen the Heart of Eternity.", "Recover the three shards to reach the Sovereign."]);
+  const [areaIndex, setAreaIndex] = useState(0);
+  const [enemy, setEnemy] = useState(null);
+  const [phase, setPhase] = useState("travel"); // travel | combat | victory | defeat | final | ending
+  const [finalChoice, setFinalChoice] = useState(null); // "save" | "power"
+
+  const area = AREAS[areaIndex];
+  const shardsNeeded = 3;
+  const haveAllShards = player.shards.length >= shardsNeeded;
+
+  function pushLog(...lines) {
+    setLog((prev) => [...prev, ...lines].slice(-12));
+  }
+
+  function reset() {
+    setPlayer({ ...START_PLAYER });
+    setLog(["A dark force has stolen the Heart of Eternity.", "Recover the three shards to reach the Sovereign." ]);
+    setAreaIndex(0);
+    setEnemy(null);
+    setPhase("travel");
+    setFinalChoice(null);
+  }
+
+  function nextArea() {
+    if (phase !== "travel") return;
+    setAreaIndex((i) => (i + 1) % AREAS.length);
+  }
+
+  function explore() {
+    if (phase !== "travel") return;
+    // 60% chance to encounter, 25% find potion, 15% lore
+    const roll = rand(1, 100);
+    if (roll <= 60) {
+      const key = area.id;
+      const proto = ENEMIES[key];
+      const foe = { ...proto, currHp: proto.hp };
+      setEnemy(foe);
+      setPhase("combat");
+      pushLog(`An enemy appears: ${foe.name}!`);
+    } else if (roll <= 85) {
+      setPlayer((p) => ({ ...p, potions: p.potions + 1 }));
+      pushLog("You discover an intact remedy vial. +1 potion.");
+    } else {
+      pushLog("You uncover a mural hinting the Sovereign was once a guardian.");
+      setPlayer((p) => ({ ...p, morale: p.morale + 1 }));
+    }
+  }
+
+  function attack() {
+    if (phase !== "combat" || !enemy) return;
+
+    // Player hits
+    const pHit = rand(player.atk[0], player.atk[1]);
+    const newEnemyHp = enemy.currHp - pHit;
+    const eAfter = { ...enemy, currHp: newEnemyHp };
+    pushLog(`You strike the ${enemy.name} for ${pHit}.`);
+
+    if (newEnemyHp <= 0) {
+      setEnemy(null);
+      setPhase("travel");
+      // Reward
+      if (eAfter.reward?.shard) {
+        const shardName = `${area.title} Shard`;
+        if (!player.shards.includes(shardName)) {
+          setPlayer((p) => ({ ...p, shards: [...p.shards, shardName], morale: p.morale + 1 }));
+          pushLog(eAfter.reward.text, `You obtained the ${shardName}! (${player.shards.length + 1}/${shardsNeeded})`);
+        } else {
+          pushLog("No new shard here, but you feel more determined.");
+          setPlayer((p) => ({ ...p, morale: p.morale + 1 }));
+        }
+      } else {
+        pushLog("The path seems a bit safer now.");
+      }
+      // If all shards gathered, unlock final
+      if (!haveAllShards && player.shards.length + 1 >= shardsNeeded) {
+        pushLog("The shards resonate — a path to the Heart reveals itself.");
+      }
+      return;
+    }
+
+    setEnemy(eAfter);
+
+    // Enemy retaliates
+    const eHit = rand(enemy.atk[0], enemy.atk[1]);
+    const newHp = clamp(player.hp - eHit, 0, player.maxHp);
+    setPlayer((p) => ({ ...p, hp: newHp }));
+    pushLog(`${enemy.name} hits you for ${eHit}.`);
+
+    if (newHp <= 0) {
+      setPhase("defeat");
+      pushLog("You collapse. The world dims...");
+    }
+  }
+
+  function drinkPotion() {
+    if (player.potions <= 0 || (phase !== "combat" && phase !== "travel")) return;
+    const heal = rand(8, 14);
+    setPlayer((p) => ({ ...p, hp: clamp(p.hp + heal, 0, p.maxHp), potions: p.potions - 1 }));
+    pushLog(`You drink a potion and recover ${heal} HP.`);
+  }
+
+  function flee() {
+    if (phase !== "combat") return;
+    const success = rand(1, 100) <= 55;
+    if (success) {
+      pushLog("You slip into the underbrush and escape.");
+      setEnemy(null);
+      setPhase("travel");
+    } else {
+      pushLog("Your escape fails!");
+      // enemy free hit
+      const eHit = rand(enemy.atk[0], enemy.atk[1]);
+      const newHp = clamp(player.hp - eHit, 0, player.maxHp);
+      setPlayer((p) => ({ ...p, hp: newHp }));
+      pushLog(`${enemy.name} clips you for ${eHit}.`);
+      if (newHp <= 0) {
+        setPhase("defeat");
+        pushLog("You collapse during the retreat.");
+      }
+    }
+  }
+
+  function goFinal() {
+    if (!haveAllShards || phase !== "travel") return;
+    // Spawn final boss
+    const proto = ENEMIES.final;
+    const foe = { ...proto, currHp: proto.hp };
+    setEnemy(foe);
+    setPhase("final");
+    pushLog("You step into the Heart's chamber. The Umbral Sovereign rises.");
+  }
+
+  function finalAttack() {
+    if (phase !== "final" || !enemy) return;
+    attack();
+    // After Sovereign falls, move to ending choice
+    if (enemy && enemy.currHp - player.atk[0] <= 0) {
+      // next state handled in attack(); add a slight narrative nudge next tick
+      setTimeout(() => setPhase("victory"), 0);
+    }
+  }
+
+  function chooseEnding(choice) {
+    setFinalChoice(choice);
+    setPhase("ending");
+    if (choice === "save") {
+      pushLog("You restore the Heart — spring winds sweep the land.");
+    } else {
+      pushLog("Power floods your veins; the world bows, uncertain and afraid.");
+    }
+  }
+
+  const canExplore = phase === "travel";
+  const inCombat = phase === "combat" || phase === "final";
+
+  return (
+    <div className="min-h-screen w-full bg-gradient-to-br from-amber-50 to-rose-50 text-slate-800 p-4">
+      <div className="max-w-4xl mx-auto">
+        {/* Header */}
+        <header className="mb-4 flex items-center justify-between">
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Heart of Eternity</h1>
+          <div className="flex gap-2">
+            <button onClick={reset} className="px-3 py-2 rounded-2xl bg-white shadow hover:shadow-md active:scale-[0.98]">New Run</button>
+          </div>
+        </header>
+
+        {/* Status + Area card */}
+        <section className="grid md:grid-cols-3 gap-4">
+          <div className={`md:col-span-2 rounded-3xl p-5 shadow bg-gradient-to-br ${area.color}`}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-bold">{area.title}</h2>
+                <p className="text-sm opacity-80">{area.desc}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs uppercase tracking-wide opacity-70">Shards</p>
+                <p className="font-semibold">{player.shards.length} / {shardsNeeded}</p>
+              </div>
+            </div>
+
+            {/* Action row */}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button disabled={!canExplore} onClick={explore} className={`px-4 py-2 rounded-2xl shadow bg-white hover:shadow-md disabled:opacity-40`}>Explore</button>
+              <button disabled={!canExplore} onClick={nextArea} className="px-4 py-2 rounded-2xl shadow bg-white hover:shadow-md disabled:opacity-40">Travel</button>
+              <button onClick={drinkPotion} className="px-4 py-2 rounded-2xl shadow bg-white hover:shadow-md disabled:opacity-40">Drink Potion ({player.potions})</button>
+              <button disabled={!haveAllShards || phase !== "travel"} onClick={goFinal} className="px-4 py-2 rounded-2xl shadow bg-white hover:shadow-md disabled:opacity-40">Enter the Heart</button>
+            </div>
+
+            {/* Combat Panel */}
+            {inCombat && enemy && (
+              <div className="mt-4 p-4 rounded-2xl bg-white/70 backdrop-blur shadow">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-bold">{enemy.name}</h3>
+                    <p className="text-sm">HP: {Math.max(enemy.currHp, 0)} / {enemy.hp}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={phase === "final" ? finalAttack : attack} className="px-3 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800">Attack</button>
+                    <button onClick={drinkPotion} className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200">Potion ({player.potions})</button>
+                    <button onClick={flee} className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200">Flee</button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Victory / Ending choice */}
+            {phase === "victory" && (
+              <div className="mt-4 p-4 rounded-2xl bg-white/70 backdrop-blur shadow">
+                <h3 className="font-bold mb-2">The Sovereign falls to one knee…</h3>
+                <p className="text-sm mb-3">The Heart pulses in your hands. Will you restore balance or claim its power?</p>
+                <div className="flex gap-2">
+                  <button onClick={() => chooseEnding("save")} className="px-3 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-500">Restore the Heart</button>
+                  <button onClick={() => chooseEnding("power")} className="px-3 py-2 rounded-xl bg-rose-600 text-white hover:bg-rose-500">Harness the Power</button>
+                </div>
+              </div>
+            )}
+
+            {/* Defeat panel */}
+            {phase === "defeat" && (
+              <div className="mt-4 p-4 rounded-2xl bg-white/70 backdrop-blur shadow">
+                <h3 className="font-bold mb-2">You were defeated.</h3>
+                <p className="text-sm mb-3">But legends say fate is generous with second chances.</p>
+                <button onClick={reset} className="px-3 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800">Try Again</button>
+              </div>
+            )}
+
+            {/* Ending panel */}
+            {phase === "ending" && (
+              <div className="mt-4 p-4 rounded-2xl bg-white/70 backdrop-blur shadow">
+                {finalChoice === "save" ? (
+                  <>
+                    <h3 className="font-bold mb-2">Balance Restored</h3>
+                    <p className="text-sm">Spring returns to the kingdom. Statues weep dew; forests sing your name. You are remembered as the Restorer.</p>
+                  </>
+                ) : (
+                  <>
+                    <h3 className="font-bold mb-2">Crown of Starlight</h3>
+                    <p className="text-sm">The Heart wreathes you in radiance. Kingdoms kneel, uncertain if they were saved or conquered. You are the Sovereign.</p>
+                  </>
+                )}
+                <div className="mt-3"><button onClick={reset} className="px-3 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800">Play Again</button></div>
+              </div>
+            )}
+          </div>
+
+          {/* Sidebar: Stats & Log */}
+          <aside className="rounded-3xl p-5 shadow bg-white/80 backdrop-blur">
+            <h2 className="font-bold text-lg mb-2">Adventurer</h2>
+            <div className="space-y-2 text-sm">
+              <div className="flex items-center justify-between"><span>HP</span><span>{player.hp} / {player.maxHp}</span></div>
+              <div className="flex items-center justify-between"><span>Attack</span><span>{player.atk[0]}–{player.atk[1]}</span></div>
+              <div className="flex items-center justify-between"><span>Potions</span><span>{player.potions}</span></div>
+              <div className="flex items-center justify-between"><span>Resolve</span><span>{player.morale}</span></div>
+              <div>
+                <p className="opacity-70 text-xs mb-1">Shards Collected</p>
+                <ul className="list-disc list-inside text-xs space-y-1">
+                  {player.shards.length === 0 && <li className="opacity-60">None yet</li>}
+                  {player.shards.map((s) => (<li key={s}>{s}</li>))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <h3 className="font-semibold">Journey Log</h3>
+              <div className="mt-2 h-56 overflow-auto rounded-2xl bg-slate-50 p-3 text-xs leading-relaxed shadow-inner">
+                {log.map((l, i) => (
+                  <div key={i} className="mb-1">• {l}</div>
+                ))}
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        <footer className="mt-6 text-center text-xs opacity-60">Build: Single-file React • No assets • Tailwind UI</footer>
+      </div>
+    </div>
+  );
+}
+
